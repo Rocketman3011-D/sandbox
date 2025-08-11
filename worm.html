@@ -1,0 +1,678 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>iPad Safari 2D Sandbox</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d0f14;
+    --panel: #151922;
+    --accent: #5cc8ff;
+    --text: #e9eef5;
+    --muted: #9aa5b1;
+    --btn: #222838;
+    --btn-active: #33405c;
+    --danger: #ff6262;
+  }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    color: var(--text);
+    overflow: hidden;
+  }
+  #app {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    height: 100dvh;
+  }
+  header {
+    background: linear-gradient(180deg, #151922, #111521);
+    border-bottom: 1px solid #1c2332;
+    padding: 8px 8px env(safe-area-inset-right) 8px;
+    padding-left: max(8px, env(safe-area-inset-left));
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: min-content;
+    gap: 8px;
+    align-items: center;
+    overflow-x: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .group {
+    display: inline-flex;
+    gap: 6px;
+    background: #111521;
+    border: 1px solid #1c2332;
+    border-radius: 10px;
+    padding: 6px;
+  }
+  button, select, input[type="range"] {
+    -webkit-tap-highlight-color: transparent;
+  }
+  .btn {
+    background: var(--btn);
+    color: var(--text);
+    border: 1px solid #2a3246;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 14px;
+    min-width: 44px;
+    min-height: 36px;
+  }
+  .btn.active {
+    background: var(--btn-active);
+    border-color: #466089;
+    box-shadow: 0 0 0 1px #466089 inset;
+  }
+  .btn.danger { border-color: #6b2a2a; background: #2a1b1b; color: #ffd7d7; }
+  label {
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  input[type="range"] {
+    width: 140px;
+  }
+  #canvasWrap {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    touch-action: none; /* prevent scroll/zoom while drawing */
+    background: #0a0c12;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    background: #0a0c12;
+  }
+  /* Material swatches */
+  .swatch {
+    width: 36px; height: 36px; border-radius: 8px; border: 1px solid #2a3246;
+    display: grid; place-items: center; font-size: 10px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.6);
+  }
+  .swatch.active { outline: 2px solid var(--accent); }
+  .grid {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: min-content;
+    gap: 6px;
+  }
+  .dropdown {
+    background: var(--btn);
+    color: var(--text);
+    border: 1px solid #2a3246;
+    border-radius: 8px;
+    padding: 6px 8px;
+    min-height: 36px;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="toolbar">
+    <div class="group" id="materials"></div>
+
+    <div class="group">
+      <label>Brush
+        <input id="brush" type="range" min="1" max="40" value="10" />
+      </label>
+      <label>Pixel size
+        <select id="scale" class="dropdown">
+          <option value="4">4</option>
+          <option value="5" selected>5</option>
+          <option value="6">6</option>
+          <option value="8">8</option>
+          <option value="10">10</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="group">
+      <button class="btn" id="pauseBtn">Pause</button>
+      <button class="btn" id="stepBtn">Step</button>
+      <button class="btn danger" id="clearBtn">Clear</button>
+      <button class="btn" id="gravityBtn">Gravity: On</button>
+    </div>
+  </header>
+
+  <div id="canvasWrap">
+    <canvas id="c"></canvas>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Material IDs
+  const EMPTY=0, STONE=1, SAND=2, WATER=3, OIL=4, WOOD=5, FIRE=6, SMOKE=7, STEAM=8, LAVA=9, PLANT=10, ACID=11, ERASER=99;
+
+  const MATERIALS = [
+    {id:SAND,  name:'Sand',  color:'#E4C16F'},
+    {id:WATER, name:'Water', color:'#4BA3F5'},
+    {id:OIL,   name:'Oil',   color:'#6a4b2f'},
+    {id:STONE, name:'Stone', color:'#818b95'},
+    {id:WOOD,  name:'Wood',  color:'#8b5a2b'},
+    {id:LAVA,  name:'Lava',  color:'#ff4d2a'},
+    {id:FIRE,  name:'Fire',  color:'#ffb02a'},
+    {id:STEAM, name:'Steam', color:'#cfe8ff'},
+    {id:SMOKE, name:'Smoke', color:'#7e8a94'},
+    {id:PLANT, name:'Plant', color:'#5ac77a'},
+    {id:ACID,  name:'Acid',  color:'#a7ff3a'},
+    {id:ERASER,name:'Erase', color:'#202733'},
+  ];
+
+  // DOM
+  const canvas = document.getElementById('c');
+  const wrap = document.getElementById('canvasWrap');
+  const brushInput = document.getElementById('brush');
+  const scaleSelect = document.getElementById('scale');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const stepBtn = document.getElementById('stepBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const gravityBtn = document.getElementById('gravityBtn');
+  const matsDiv = document.getElementById('materials');
+  const ctx = canvas.getContext('2d');
+
+  // State
+  let CELL = parseInt(scaleSelect.value,10); // pixel size
+  let W=0, H=0;
+  let types, ttl, temp, updated, frameId=1;
+  let paused = false, stepOnce = false, gravityOn = true;
+  let brush = parseInt(brushInput.value,10);
+  let current = SAND;
+
+  // Build material palette
+  function buildPalette() {
+    matsDiv.innerHTML = '';
+    matsDiv.classList.add('grid');
+    MATERIALS.forEach(m => {
+      const b = document.createElement('button');
+      b.className = 'swatch';
+      b.title = m.name;
+      b.style.background = m.color;
+      b.textContent = m.name[0];
+      if (current === m.id) b.classList.add('active');
+      b.addEventListener('click', () => {
+        current = m.id;
+        [...matsDiv.children].forEach(x=>x.classList.remove('active'));
+        b.classList.add('active');
+      });
+      matsDiv.appendChild(b);
+    });
+  }
+
+  buildPalette();
+
+  // Resize / grid init
+  function initGrid(preserve=false) {
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    const rect = wrap.getBoundingClientRect();
+    canvas.width = Math.floor(rect.width * dpr);
+    canvas.height = Math.floor(rect.height * dpr);
+    canvas.style.width = rect.width + 'px';
+    canvas.style.height = rect.height + 'px';
+    ctx.imageSmoothingEnabled = false;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const newW = Math.max(16, Math.floor(rect.width / CELL));
+    const newH = Math.max(16, Math.floor(rect.height / CELL));
+    const oldTypes = types, oldTtl = ttl, oldTemp = temp;
+
+    W = newW; H = newH;
+    types = new Uint8ClampedArray(W*H);
+    ttl   = new Uint16Array(W*H);
+    temp  = new Int16Array(W*H);
+    updated = new Uint32Array(W*H);
+
+    if (preserve && oldTypes) {
+      const minW = Math.min(W, Math.floor(canvas.width/(CELL* (window.devicePixelRatio||1))));
+      const minH = Math.min(H, Math.floor(canvas.height/(CELL* (window.devicePixelRatio||1))));
+      const oW = minW, oH = minH;
+      for (let y=0; y<Math.min(oldTypes.length / oW |0, H); y++) {
+        for (let x=0; x<Math.min(oW, W); x++) {
+          const oi = y*oW + x;
+          const ni = y*W + x;
+          types[ni] = oldTypes[oi] || 0;
+          ttl[ni] = oldTtl ? oldTtl[oi] : 0;
+          temp[ni] = oldTemp ? oldTemp[oi] : 0;
+        }
+      }
+    }
+  }
+
+  // Helpers
+  const idx = (x,y)=> y*W + x;
+  const inB = (x,y)=> x>=0 && y>=0 && x<W && y<H;
+  const isEmpty = (x,y)=> inB(x,y) && types[idx(x,y)]===EMPTY;
+  function swap(i, j) {
+    const t = types[i]; types[i]=types[j]; types[j]=t;
+    const tt= ttl[i];   ttl[i]=ttl[j];     ttl[j]=tt;
+    const tp= temp[i];  temp[i]=temp[j];   temp[j]=tp;
+    const up= updated[i]; updated[i]=updated[j]; updated[j]=up;
+  }
+  function setCell(i, t, ttlv=0, tv=0) {
+    types[i]=t; ttl[i]=ttlv; temp[i]=tv; updated[i]=frameId;
+  }
+
+  // Interaction
+  let drawing = false;
+  let lastX = 0, lastY = 0;
+
+  function drawAt(px, py) {
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.floor((px - rect.left) / (CELL));
+    const y = Math.floor((py - rect.top) / (CELL));
+    const r = brush;
+
+    const minx = Math.max(0, x - r), maxx = Math.min(W-1, x + r);
+    const miny = Math.max(0, y - r), maxy = Math.min(H-1, y + r);
+    for (let yy=miny; yy<=maxy; yy++) {
+      for (let xx=minx; xx<=maxx; xx++) {
+        const dx=xx-x, dy=yy-y;
+        if (dx*dx + dy*dy <= r*r) {
+          const i = idx(xx,yy);
+          if (current === ERASER) {
+            setCell(i, EMPTY, 0, 0);
+          } else {
+            // place with some jitter
+            if (Math.random() < 0.95) {
+              if (types[i]===EMPTY || current===FIRE) {
+                const baseTTL = (current===FIRE? 80+Math.random()*60
+                                 : current===SMOKE? 120+Math.random()*80
+                                 : current===STEAM? 120+Math.random()*120
+                                 : current===LAVA? 600+Math.random()*400
+                                 : 0)|0;
+                setCell(i, current, baseTTL, 0);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  wrap.addEventListener('pointerdown', e => {
+    drawing = true;
+    drawAt(e.clientX, e.clientY);
+    lastX = e.clientX; lastY = e.clientY;
+    e.preventDefault();
+  }, {passive:false});
+
+  wrap.addEventListener('pointermove', e => {
+    if (!drawing) return;
+    // interpolate for smooth drawing
+    const steps = Math.ceil(Math.hypot(e.clientX-lastX, e.clientY-lastY) / (CELL*0.6));
+    for (let s=1; s<=steps; s++) {
+      const t = s/steps;
+      const x = lastX + (e.clientX-lastX)*t;
+      const y = lastY + (e.clientY-lastY)*t;
+      drawAt(x,y);
+    }
+    lastX = e.clientX; lastY = e.clientY;
+    e.preventDefault();
+  }, {passive:false});
+
+  window.addEventListener('pointerup', ()=> drawing=false);
+
+  // UI hooks
+  brushInput.addEventListener('input', ()=> brush = parseInt(brushInput.value,10));
+  scaleSelect.addEventListener('change', ()=>{
+    CELL = parseInt(scaleSelect.value,10);
+    initGrid(true);
+  });
+  pauseBtn.addEventListener('click', ()=>{
+    paused = !paused;
+    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+  });
+  stepBtn.addEventListener('click', ()=> { stepOnce = true; });
+  clearBtn.addEventListener('click', ()=>{
+    types.fill(0); ttl.fill(0); temp.fill(0); updated.fill(0);
+  });
+  gravityBtn.addEventListener('click', ()=>{
+    gravityOn = !gravityOn;
+    gravityBtn.textContent = 'Gravity: ' + (gravityOn ? 'On' : 'Off');
+  });
+
+  // Rules helpers
+  const isLiquid = t => t===WATER || t===OIL || t===LAVA || t===ACID;
+  const isGas = t => t===SMOKE || t===STEAM || t===FIRE;
+  const isSolid = t => t===STONE || t===WOOD || t===SAND || t===PLANT;
+  const isFlammable = t => t===WOOD || t===OIL || t===PLANT;
+  const density = t => (
+    t===SAND? 5 :
+    t===STONE? 6 :
+    t===WOOD? 5 :
+    t===WATER? 3 :
+    t===ACID? 3 :
+    t===OIL? 2 :
+    t===LAVA? 4 :
+    t===SMOKE? 1 :
+    t===STEAM? 1 :
+    t===FIRE? 0 :
+    0
+  );
+
+  function tryFall(i, x, y, t) {
+    if (!gravityOn) return false;
+    const belowY = y+1;
+    if (belowY>=H) return false;
+    const di = idx(x, belowY);
+    const dt = types[di];
+    if (dt===EMPTY || (isLiquid(dt) && density(t) > density(dt))) { swap(i, di); return true; }
+    // diagonals
+    const rl = Math.random()<0.5;
+    const dlx = rl? x-1 : x+1;
+    const drx = rl? x+1 : x-1;
+    if (inB(dlx,belowY)) {
+      const di2 = idx(dlx,belowY), dt2 = types[di2];
+      if (dt2===EMPTY || (isLiquid(dt2) && density(t) > density(dt2))) { swap(i, di2); return true; }
+    }
+    if (inB(drx,belowY)) {
+      const di3 = idx(drx,belowY), dt3 = types[di3];
+      if (dt3===EMPTY || (isLiquid(dt3) && density(t) > density(dt3))) { swap(i, di3); return true; }
+    }
+    return false;
+  }
+
+  function tryFlow(i, x, y, viscosity=1) {
+    // liquids spreading sideways
+    const dirs = Math.random()<0.5 ? [-1,1] : [1,-1];
+    // down-left / down-right first
+    for (const dx of dirs) {
+      const nx = x+dx, ny=y+1;
+      if (inB(nx,ny) && types[idx(nx,ny)]===EMPTY) { swap(i, idx(nx,ny)); return true; }
+    }
+    // sideways
+    for (const dx of dirs) {
+      const nx = x+dx, ny=y;
+      if (inB(nx,ny) && types[idx(nx,ny)]===EMPTY && Math.random()<0.8/viscosity) { swap(i, idx(nx,ny)); return true; }
+    }
+    return false;
+  }
+
+  function tryRise(i, x, y, drift=0.5) {
+    const uy = y-1;
+    if (uy>=0 && types[idx(x,uy)]===EMPTY) { swap(i, idx(x,uy)); return true; }
+    // up-left/right
+    const rl = Math.random()<0.5;
+    const ulx = rl? x-1 : x+1;
+    const urx = rl? x+1 : x-1;
+    if (inB(ulx,uy) && types[idx(ulx,uy)]===EMPTY && Math.random()<drift) { swap(i, idx(ulx,uy)); return true; }
+    if (inB(urx,uy) && types[idx(urx,uy)]===EMPTY && Math.random()<drift) { swap(i, idx(urx,uy)); return true; }
+    // sideways drift
+    const sx = x + (Math.random()<0.5 ? -1 : 1);
+    if (inB(sx,y) && types[idx(sx,y)]===EMPTY && Math.random()<0.2) { swap(i, idx(sx,y)); return true; }
+    return false;
+  }
+
+  function neighbors(x,y, cb) {
+    for (let dy=-1; dy<=1; dy++) for (let dx=-1; dx<=1; dx++) {
+      if (dx===0 && dy===0) continue;
+      const nx=x+dx, ny=y+dy;
+      if (inB(nx,ny)) cb(nx,ny, idx(nx,ny));
+    }
+  }
+
+  // Simulation step
+  function step() {
+    frameId++;
+    // Direction flip to reduce bias
+    const yRange = (Math.random()<0.5) ? [...Array(H).keys()].reverse() : [...Array(H).keys()];
+    const xRange = (Math.random()<0.5) ? [...Array(W).keys()].reverse() : [...Array(W).keys()];
+
+    for (const y of yRange) {
+      for (const x of xRange) {
+        const i = idx(x,y);
+        if (updated[i] === frameId) continue; // already moved/placed this frame
+        const t = types[i];
+        if (t===EMPTY) continue;
+
+        // Process per material
+        switch (t) {
+          case SAND: {
+            // fall / slide, displace liquids
+            if (tryFall(i,x,y,SAND)) { updated[i]=frameId; continue; }
+            updated[i]=frameId;
+            break;
+          }
+          case WATER: {
+            // evaporate near fire/lava
+            let hot = false;
+            neighbors(x,y,(nx,ny,ni)=>{ const nt=types[ni]; if (nt===FIRE || nt===LAVA) hot = true; });
+            if (hot && Math.random()<0.05) { setCell(i, STEAM, 120+Math.random()*120|0, 0); break; }
+
+            // extinguish adjacent fire
+            neighbors(x,y,(nx,ny,ni)=>{ if (types[ni]===FIRE && Math.random()<0.6) { setCell(ni, STEAM, 90+Math.random()*60|0, 0); } });
+
+            if (gravityOn) {
+              // fall into empty; swap with oil if below is oil (water sinks)
+              const by=y+1;
+              if (by<H) {
+                const bi = idx(x,by), bt=types[bi];
+                if (bt===EMPTY) { swap(i, bi); updated[bi]=frameId; break; }
+                if (bt===OIL) { swap(i, bi); updated[bi]=frameId; break; }
+                if (bt===SAND) { /* sand sinks below water, do nothing here */ }
+              }
+              if (tryFlow(i,x,y,1)) { updated[i]=frameId; break; }
+            }
+            updated[i]=frameId;
+            break;
+          }
+          case OIL: {
+            // ignite near fire
+            let touchedFire = false;
+            neighbors(x,y,(nx,ny,ni)=>{ if (types[ni]===FIRE) touchedFire = true; });
+            if (touchedFire && Math.random()<0.3) { setCell(i, FIRE, 100+Math.random()*80|0, 0); break; }
+
+            if (gravityOn) {
+              // float on water: if below is water, swap so oil rises
+              const by=y+1;
+              if (by<H) {
+                const bi=idx(x,by), bt=types[bi];
+                if (bt===EMPTY) { swap(i, bi); updated[bi]=frameId; break; }
+                if (bt===WATER) { swap(i, bi); updated[bi]=frameId; break; }
+              }
+              if (tryFlow(i,x,y,1.2)) { updated[i]=frameId; break; }
+            }
+            updated[i]=frameId;
+            break;
+          }
+          case STONE: {
+            // inert
+            updated[i]=frameId; break;
+          }
+          case WOOD: {
+            // ignite if near fire or lava
+            let ignite=false;
+            neighbors(x,y,(nx,ny,ni)=>{ const nt=types[ni]; if (nt===FIRE || nt===LAVA) ignite=true; });
+            if (ignite && Math.random()<0.03) { setCell(i, FIRE, 120+Math.random()*80|0, 0); break; }
+            updated[i]=frameId; break;
+          }
+          case FIRE: {
+            // lifetime
+            ttl[i]--;
+            if (ttl[i]<=0) {
+              if (Math.random()<0.5) setCell(i, SMOKE, 80+Math.random()*80|0, 0);
+              else setCell(i, EMPTY, 0,0);
+              break;
+            }
+            // spread to flammables
+            neighbors(x,y,(nx,ny,ni)=>{
+              const nt = types[ni];
+              if (isFlammable(nt) && Math.random()<0.15) {
+                setCell(ni, FIRE, 90+Math.random()*80|0, 0);
+              }
+              if (nt===WATER && Math.random()<0.4) {
+                setCell(ni, STEAM, 120+Math.random()*80|0, 0);
+                if (Math.random()<0.6) setCell(i, SMOKE, 60+Math.random()*60|0, 0);
+              }
+            });
+            // move upward like gas
+            tryRise(i,x,y,0.5);
+            updated[i]=frameId;
+            break;
+          }
+          case SMOKE: {
+            ttl[i]--;
+            if (ttl[i]<=0) { setCell(i, EMPTY, 0, 0); break; }
+            tryRise(i,x,y,0.7);
+            updated[i]=frameId;
+            break;
+          }
+          case STEAM: {
+            ttl[i]--;
+            // condense chance increases with age
+            if (ttl[i]<=0 || Math.random()<0.01) {
+              // condense if resting on ceiling or touching cold solid
+              let condense = false;
+              if (y<=1) condense = true;
+              neighbors(x,y,(nx,ny,ni)=>{ if (isSolid(types[ni])) condense = true; });
+              if (condense) { setCell(i, WATER, 0, 0); break; } else if (ttl[i]<=0) { setCell(i, EMPTY, 0, 0); break; }
+            }
+            tryRise(i,x,y,0.8);
+            updated[i]=frameId;
+            break;
+          }
+          case LAVA: {
+            ttl[i]--;
+            if (ttl[i]<=0) { setCell(i, STONE, 0, 0); break; }
+            // ignite neighbors; solidify on water
+            neighbors(x,y,(nx,ny,ni)=>{
+              const nt = types[ni];
+              if (isFlammable(nt) && Math.random()<0.3) setCell(ni, FIRE, 120+Math.random()*80|0, 0);
+              if (nt===WATER && Math.random()<0.6) {
+                setCell(i, STONE, 0, 0);
+                setCell(ni, STEAM, 120+Math.random()*80|0, 0);
+              }
+              if (nt===SAND && Math.random()<0.02) setCell(ni, STONE, 0, 0); // vitrify a bit
+            });
+            // flow slowly, more viscous
+            if (gravityOn) {
+              if (tryFlow(i,x,y,2)) { updated[i]=frameId; break; }
+            }
+            updated[i]=frameId;
+            break;
+          }
+          case PLANT: {
+            // grows near water into adjacent empty cells
+            let nearWater=false;
+            neighbors(x,y,(nx,ny,ni)=>{ if (types[ni]===WATER) nearWater=true; });
+            if (nearWater && Math.random()<0.02) {
+              const opts=[];
+              neighbors(x,y,(nx,ny,ni)=>{ if (types[ni]===EMPTY) opts.push(ni); });
+              if (opts.length) {
+                const ni = opts[(Math.random()*opts.length)|0];
+                setCell(ni, PLANT, 0, 0);
+              }
+            }
+            // burns
+            let nearFire=false;
+            neighbors(x,y,(nx,ny,ni)=>{ if (types[ni]===FIRE) nearFire=true; });
+            if (nearFire && Math.random()<0.08) { setCell(i, FIRE, 90+Math.random()*60|0, 0); break; }
+            updated[i]=frameId;
+            break;
+          }
+          case ACID: {
+            // corrode adjacent solids slowly
+            neighbors(x,y,(nx,ny,ni)=>{
+              const nt = types[ni];
+              if ((nt===WOOD || nt===PLANT || nt===STONE || nt===SAND) && Math.random()<0.02) {
+                setCell(ni, EMPTY, 0, 0);
+              }
+            });
+            if (gravityOn) {
+              // like water
+              const by=y+1;
+              if (by<H) {
+                const bi=idx(x,by);
+                if (types[bi]===EMPTY) { swap(i, bi); updated[bi]=frameId; break; }
+              }
+              if (tryFlow(i,x,y,1.1)) { updated[i]=frameId; break; }
+            }
+            updated[i]=frameId;
+            break;
+          }
+          default: {
+            updated[i]=frameId; break;
+          }
+        }
+      }
+    }
+  }
+
+  // Rendering
+  function colorFor(t, i) {
+    // lightweight shading/flicker by index noise
+    const n = (i*2654435761 >>> 0) & 0xff;
+    const f = (v,a)=> Math.max(0, Math.min(255, v+a));
+    switch(t) {
+      case EMPTY: return [10,12,18,255];
+      case STONE: return [f(120,(n&15)-8), f(130,(n&7)-4), f(140,(n&7)-4), 255];
+      case SAND:  return [f(224,(n&15)-8), f(193,(n&15)-8), f(111,(n&7)-4), 255];
+      case WATER: return [f(60,(n&7)-3), f(140,(n&7)-3), f(240,(n&31)-15), 200];
+      case OIL:   return [f(70,(n&7)-3), f(52,(n&7)-3), f(35,(n&7)-3), 230];
+      case WOOD:  return [f(120,(n&15)-8), f(90,(n&7)-4), f(55,(n&7)-4), 255];
+      case FIRE: {
+        const flick = ((Math.random()*40)|0) - 20;
+        return [f(255,0), f(160,flick), f(40,-10+((n&7)-3)), 230];
+      }
+      case SMOKE: return [f(110,(n&15)-8), f(120,(n&15)-8), f(130,(n&15)-8), 180];
+      case STEAM: return [f(200,(n&15)-8), f(220,(n&15)-8), f(255,(n&15)-8), 160];
+      case LAVA:  return [f(255,0), f(90,(n&15)-8), f(30,(n&7)-3), 240];
+      case PLANT: return [f(60,(n&7)-3), f(200,(n&31)-15), f(90,(n&7)-3), 255];
+      case ACID:  return [180, f(255,(n&7)-3), 60, 220];
+      default:    return [40,45,58,255];
+    }
+  }
+
+  function render() {
+    const img = ctx.getImageData(0,0, W*CELL, H*CELL);
+    const data = img.data;
+    for (let y=0; y<H; y++) {
+      for (let x=0; x<W; x++) {
+        const t = types[idx(x,y)];
+        const [r,g,b,a] = colorFor(t, idx(x,y));
+        // fill CELL x CELL block
+        for (let dy=0; dy<CELL; dy++) {
+          const row = ((y*CELL+dy) * (W*CELL) + (x*CELL)) * 4;
+          for (let dx=0; dx<CELL; dx++) {
+            const k = row + dx*4;
+            data[k]=r; data[k+1]=g; data[k+2]=b; data[k+3]=a;
+          }
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // Main loop
+  function loop() {
+    if (!paused || stepOnce) {
+      step();
+      stepOnce = false;
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // Init
+  function start() {
+    initGrid(false);
+    loop();
+  }
+
+  window.addEventListener('resize', ()=> initGrid(true));
+  start();
+
+})();
+</script>
+</body>
+</html>
